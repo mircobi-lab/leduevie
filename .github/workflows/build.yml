@@ -72,9 +72,10 @@ jobs:
             xcrun notarytool submit notarize.zip --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --wait
             xcrun stapler staple "$APP"
           else
-            codesign --force --deep --sign - "$APP"
+            codesign --force --sign - "$APP/Contents/MacOS/leduevie"
+            codesign --force --sign - "$APP"
           fi
-          codesign --verify --verbose "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
       - name: Prova veloce
         run: dist/LeDueVie.app/Contents/MacOS/leduevie -version
       - name: Zip
