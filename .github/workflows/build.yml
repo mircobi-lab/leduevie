@@ -46,7 +46,7 @@ jobs:
         run: |
           APP=dist/LeDueVie.app
           mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-          cp leduevie packaging/macos/LeDueVie "$APP/Contents/MacOS/"
+          cp leduevie "$APP/Contents/MacOS/"
           sed "s/__VERSION__/${VER}/g" packaging/macos/Info.plist > "$APP/Contents/Info.plist"
           cp LICENSE licenses/OFL-*.txt "$APP/Contents/Resources/"
       - name: Firma (Developer ID se ci sono i segreti, altrimenti ad hoc)
@@ -66,13 +66,11 @@ jobs:
             security import cert.p12 -k build.keychain -P "$CERT_PASSWORD" -T /usr/bin/codesign
             security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k ci build.keychain
             ID=$(security find-identity -v -p codesigning build.keychain | grep "Developer ID Application" | head -1 | awk '{print $2}')
-            codesign --force --options runtime --timestamp --sign "$ID" "$APP/Contents/MacOS/leduevie"
             codesign --force --options runtime --timestamp --sign "$ID" "$APP"
             ditto -c -k --keepParent "$APP" notarize.zip
             xcrun notarytool submit notarize.zip --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --wait
             xcrun stapler staple "$APP"
           else
-            codesign --force --sign - "$APP/Contents/MacOS/leduevie"
             codesign --force --sign - "$APP"
           fi
           codesign --verify --deep --strict --verbose=2 "$APP"

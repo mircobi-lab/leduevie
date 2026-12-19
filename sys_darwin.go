@@ -4,6 +4,9 @@ package main
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
+	"syscall"
 	"os/exec"
 	"strings"
 	"sync"
@@ -98,4 +101,23 @@ func setSystemProxy(on bool, httpAddr, socksAddr string) error {
 
 func openBrowser(url string) { _ = exec.Command("open", url).Start() }
 
-func platformInit() {}
+// platformInit: opened from Finder, the app starts a detached copy of itself
+// and quits at once. The detached copy does the work, so opening the app again
+// later only brings up the panel (the copy finds the panel port busy).
+func platformInit() {
+	exe, err := os.Executable()
+	if err != nil || !strings.Contains(exe, ".app/Contents/MacOS/") || os.Getenv("LEDUEVIE_CHILD") != "" {
+		return
+	}
+	home, _ := os.UserHomeDir()
+	logDir := filepath.Join(home, "Library", "Logs", "MBStudio91")
+	_ = os.MkdirAll(logDir, 0o755)
+	logf, _ := os.OpenFile(filepath.Join(logDir, "LeDueVie.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	cmd := exec.Command(exe, os.Args[1:]...)
+	cmd.Env = append(os.Environ(), "LEDUEVIE_CHILD=1")
+	cmd.Stdout, cmd.Stderr = logf, logf
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err == nil {
+		os.Exit(0)
+	}
+}
