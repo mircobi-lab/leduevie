@@ -1,0 +1,141 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  GO_VERSION: '1.24'
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: '${{ env.GO_VERSION }}' }
+      - run: go vet ./...
+      - name: Vet per macOS e Windows
+        run: GOOS=darwin go vet ./... && GOOS=windows go vet ./...
+      # le prove di integrazione legano i socket a "lo": servono i permessi di root
+      - run: sudo -E env "PATH=$PATH" go test -race -count=1 ./...
+
+  macos:
+    needs: test
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: '${{ env.GO_VERSION }}' }
+      - name: Versione
+        run: echo "VER=${GITHUB_REF_NAME#v}" | sed 's#/#-#g' >> "$GITHUB_ENV"
+      - name: Compila Intel e Apple Silicon, poi binario universale
+        run: |
+          for a in amd64 arm64; do
+            CGO_ENABLED=0 GOOS=darwin GOARCH=$a go build -trimpath -ldflags "-s -w -X main.version=$VER" -o leduevie-$a .
+          done
+          lipo -create -output leduevie leduevie-amd64 leduevie-arm64
+          lipo -info leduevie
+      - name: Crea LeDueVie.app
+        run: |
+          APP=dist/LeDueVie.app
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+          cp leduevie packaging/macos/LeDueVie "$APP/Contents/MacOS/"
+          sed "s/__VERSION__/${VER}/g" packaging/macos/Info.plist > "$APP/Contents/Info.plist"
+          cp LICENSE licenses/OFL-*.txt "$APP/Contents/Resources/"
+      - name: Firma (Developer ID se ci sono i segreti, altrimenti ad hoc)
+        env:
+          CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          APP=dist/LeDueVie.app
+          if [ -n "$CERT_P12" ]; then
+            echo "$CERT_P12" | base64 --decode > cert.p12
+            security create-keychain -p ci build.keychain
+            security default-keychain -s build.keychain
+            security unlock-keychain -p ci build.keychain
+            security import cert.p12 -k build.keychain -P "$CERT_PASSWORD" -T /usr/bin/codesign
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k ci build.keychain
+            ID=$(security find-identity -v -p codesigning build.keychain | grep "Developer ID Application" | head -1 | awk '{print $2}')
+            codesign --force --options runtime --timestamp --sign "$ID" "$APP/Contents/MacOS/leduevie"
+            codesign --force --options runtime --timestamp --sign "$ID" "$APP"
+            ditto -c -k --keepParent "$APP" notarize.zip
+            xcrun notarytool submit notarize.zip --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --wait
+            xcrun stapler staple "$APP"
+          else
+            codesign --force --deep --sign - "$APP"
+          fi
+          codesign --verify --verbose "$APP"
+      - name: Prova veloce
+        run: dist/LeDueVie.app/Contents/MacOS/leduevie -version
+      - name: Zip
+        run: cd dist && ditto -c -k --keepParent LeDueVie.app "LeDueVie-macOS-universale.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LeDueVie-macOS
+          path: dist/LeDueVie-macOS-universale.zip
+
+  linux:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: '${{ env.GO_VERSION }}' }
+      - run: echo "VER=${GITHUB_REF_NAME#v}" | sed 's#/#-#g' >> "$GITHUB_ENV"
+      - name: Compila amd64 e arm64
+        run: |
+          for a in amd64 arm64; do
+            D=dist/LeDueVie-linux-$a
+            mkdir -p $D
+            CGO_ENABLED=0 GOOS=linux GOARCH=$a go build -trimpath -ldflags "-s -w -X main.version=$VER" -o $D/leduevie .
+            cp packaging/linux/install.sh packaging/linux/leduevie.desktop LICENSE licenses/OFL-*.txt $D/
+            tar -C dist -czf dist/LeDueVie-linux-$a.tar.gz LeDueVie-linux-$a
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LeDueVie-Linux
+          path: dist/*.tar.gz
+
+  windows:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: '${{ env.GO_VERSION }}' }
+      - run: echo "VER=${GITHUB_REF_NAME#v}" | sed 's#/#-#g' >> "$GITHUB_ENV"
+      - name: Compila x64 e ARM64 (senza finestra di console)
+        run: |
+          sudo apt-get install -y zip >/dev/null
+          for a in amd64 arm64; do
+            D=dist/LeDueVie-windows-$a
+            mkdir -p $D
+            CGO_ENABLED=0 GOOS=windows GOARCH=$a go build -trimpath -ldflags "-s -w -H windowsgui -X main.version=$VER" -o $D/LeDueVie.exe .
+            cp LICENSE licenses/OFL-*.txt $D/
+            (cd dist && zip -qr LeDueVie-windows-$a.zip LeDueVie-windows-$a)
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LeDueVie-Windows
+          path: dist/*.zip
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [macos, linux, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: out, merge-multiple: true }
+      - name: Pubblica la release
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: gh release create "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" --title "LeDueVie $GITHUB_REF_NAME" --notes "Scarica il file per il tuo sistema. Istruzioni nel README."

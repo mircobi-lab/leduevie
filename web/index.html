@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LeDueVie · MBStudio91</title>
+<link rel="stylesheet" href="mbstudio-hw.css">
+<style>
+body.mbs{margin:0;min-height:100vh}
+.panel{max-width:980px;margin:0 auto;padding:16px 22px 12px}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-bottom:12px}
+header .right{display:flex;gap:8px;align-items:center}
+.sec{margin-top:14px}
+.sec>.head{display:flex;align-items:center;gap:10px;padding:6px 0 8px;margin-bottom:8px;position:relative;z-index:1}
+.sec>.head .mbs-chip{font-size:16px}
+.hint{color:var(--print-dim);font-size:13px;letter-spacing:.04em}
+.links{display:grid;gap:10px}
+.link{display:grid;grid-template-columns:150px 1fr 230px;gap:14px;align-items:center;padding:10px 12px}
+.lname{font:22px var(--f-display);letter-spacing:.04em;line-height:1}
+.ldev{color:var(--print-dim);font-size:13px;margin-top:4px}
+.state{display:flex;align-items:center;gap:6px;margin-top:6px;font-size:13px}
+.meters{display:grid;grid-template-columns:auto 1fr auto;gap:4px 8px;align-items:center;font-size:13px}
+.bar{height:8px;background:var(--recess);border:1px solid var(--recess-edge);border-radius:1px;position:relative;overflow:hidden}
+.bar i{position:absolute;left:0;top:0;bottom:0;background:repeating-linear-gradient(90deg,var(--led-green) 0 5px,transparent 5px 7px);box-shadow:0 0 6px var(--led-green)}
+.bar.up i{background:repeating-linear-gradient(90deg,var(--led-blue) 0 5px,transparent 5px 7px);box-shadow:0 0 6px var(--led-blue)}
+.num{font:300 13px var(--f-label);min-width:78px;text-align:right}
+
+.stats{display:flex;gap:18px;margin-top:8px;font-size:13px;color:var(--print-dim)}
+.stats b{color:var(--print);font-weight:300}
+.ctl{display:grid;gap:8px}
+.ctl .row{display:flex;gap:8px;align-items:center}
+.ctl label{font-size:13px;min-width:44px}
+.ctl input[type=range]{flex:1}
+.modes{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:22px}
+.box{padding:12px}
+.box p{margin:8px 0 0;font-size:13px;color:var(--print-dim);text-transform:none;letter-spacing:.02em;line-height:1.45}
+.err{color:var(--led-red);font-size:13px;margin-top:8px;text-transform:none}
+.eng{border-bottom:1px solid var(--engrave);box-shadow:0 1px 0 #000}
+.engt{border-top:1px solid #000;box-shadow:inset 0 1px 0 var(--engrave)}
+footer{display:flex;justify-content:space-between;align-items:center;margin-top:18px;padding-top:10px}
+footer .hint{text-transform:none}
+.empty{padding:22px;text-align:center;color:var(--print-dim)}
+@media (max-width:760px){.link{grid-template-columns:1fr}.cols{grid-template-columns:1fr}}
+@media (prefers-reduced-motion:reduce){.bar i{transition:none}}
+.bar i{transition:width .4s}
+</style>
+</head>
+<body class="mbs">
+<div class="panel">
+  <header class="eng">
+    <span class="mbs-brand"><i class="mbs-logo"></i><span class="mbs-badge">LE DUE VIE</span></span>
+    <div class="right">
+      <span class="mbs-led" id="ledAll"></span><span id="txtAll" class="hint">AVVIO</span>
+      <button id="quit" class="led" aria-label="Spegni LeDueVie">SPEGNI</button>
+    </div>
+  </header>
+
+  <section class="sec">
+    <div class="head eng"><span class="mbs-chip">LINEE</span><span class="hint">OGNI CONNESSIONE NUOVA VA SULLA LINEA PIÙ LIBERA</span></div>
+    <div id="links" class="links"><div class="empty mbs-recess">CERCO LE LINEE…</div></div>
+  </section>
+
+  <section class="sec cols">
+    <div>
+      <div class="head eng"><span class="mbs-chip">MODALITÀ</span></div>
+      <div class="box mbs-recess">
+        <div class="modes">
+          <button id="mBal" class="led">BILANCIA</button>
+          <button id="mFail" class="led">RISERVA</button>
+          <button id="mSticky" class="led">STESSO SITO, STESSA LINEA</button>
+        </div>
+        <p id="modeHelp"></p>
+      </div>
+    </div>
+    <div>
+      <div class="head eng"><span class="mbs-chip">PROXY DI SISTEMA</span></div>
+      <div class="box mbs-recess">
+        <div class="modes"><button id="sys" class="led">PROXY DI SISTEMA</button><span id="sysTxt" class="hint">SPENTO</span></div>
+        <p>Acceso: browser e app che seguono le impostazioni di sistema passano da LeDueVie. Si spegne da solo quando chiudi con SPEGNI.<br>
+        Per le altre app: SOCKS5 <b id="socks"></b> · HTTP <b id="http"></b></p>
+        <div id="sysErr" class="err"></div>
+      </div>
+    </div>
+  </section>
+
+  <footer class="engt">
+    <span class="hint" id="ver"></span>
+    <span class="mbs-deboss"><i class="mbs-logo"></i></span>
+  </footer>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+let S = null, busy = false;
+
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} : {
+    method: 'POST', headers: {'Content-Type': 'application/json', 'X-LeDueVie': '1'}, body: JSON.stringify(body)});
+  if (!r.ok) throw new Error(r.status);
+  return r.json();
+}
+function rate(b) {
+  const bits = b * 8;
+  if (bits >= 1e6) return (bits / 1e6).toFixed(1) + ' MBIT/S';
+  if (bits >= 1e3) return (bits / 1e3).toFixed(0) + ' KBIT/S';
+  return '0 KBIT/S';
+}
+function size(b) {
+  if (b >= 1e9) return (b / 1e9).toFixed(2) + ' GB';
+  if (b >= 1e6) return (b / 1e6).toFixed(1) + ' MB';
+  return (b / 1e3).toFixed(0) + ' KB';
+}
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+const maxRate = {};
+
+function renderLinks(s) {
+  const box = $('links');
+  if (!s.links.length) { box.innerHTML = '<div class="empty mbs-recess">NESSUNA LINEA TROVATA. COLLEGA IL TELEFONO CON IL CAVO USB E ATTIVA L\'HOTSPOT.</div>'; return; }
+  const fail = s.mode === 'riserva';
+  box.innerHTML = s.links.map((l, i) => {
+    const st = !l.enabled ? ['', 'ESCLUSA'] : l.healthy ? ['on', 'OK'] : ['on red', 'GIÙ'];
+    const role = fail && l.enabled ? (i === 0 ? ' · PRINCIPALE' : ' · RISERVA ' + i) : '';
+    const m = Math.max(maxRate[l.name] || 0, l.rateRx, l.rateTx, 125000); maxRate[l.name] = m;
+    return `<div class="link mbs-recess" data-n="${esc(l.name)}">
+      <div><div class="lname">${esc(l.label.toUpperCase())}</div>
+        <div class="ldev">${esc(l.name)}${l.ip ? ' · ' + esc(l.ip) : ''}</div>
+        <div class="state"><span class="mbs-led ${st[0]}"></span>${st[1]}${role}</div></div>
+      <div><div class="meters">
+          <span>GIÙ</span><div class="bar"><i style="width:${Math.min(100, l.rateRx / m * 100)}%"></i></div><span class="num">${rate(l.rateRx)}</span>
+          <span>SU</span><div class="bar up"><i style="width:${Math.min(100, l.rateTx / m * 100)}%"></i></div><span class="num">${rate(l.rateTx)}</span>
+        </div>
+        <div class="stats"><span>PING <b>${l.rtt ? l.rtt.toFixed(0) + ' MS' : '-'}</b></span><span>CONNESSIONI <b>${l.active}</b></span><span>TOTALE <b>${size(l.rx + l.tx)}</b></span></div></div>
+      <div class="ctl">
+        <div class="row"><button class="${l.enabled ? 'on' : 'led'}" data-act="en">${l.enabled ? 'IN USO' : 'ESCLUSA'}</button>
+          ${fail && i > 0 ? '<button data-act="up" aria-label="Sposta su nella priorità">PRIORITÀ SU</button>' : ''}</div>
+        <div class="row"><label for="w${i}">PESO</label><input id="w${i}" type="range" min="1" max="10" step="1" value="${l.weight}" data-act="w" ${fail ? 'disabled' : ''}><span class="num" style="min-width:24px">${l.weight}</span></div>
+      </div></div>`;
+  }).join('');
+}
+
+function render(s) {
+  S = s;
+  const ok = s.links.filter(l => l.enabled && l.healthy).length;
+  $('ledAll').className = 'mbs-led ' + (ok >= 2 ? 'on' : ok === 1 ? 'on amber' : 'on red');
+  $('txtAll').textContent = ok >= 2 ? ok + ' LINEE OK' : ok === 1 ? '1 LINEA OK' : 'NESSUNA LINEA';
+  $('mBal').className = s.mode === 'bilancia' ? 'on' : 'led';
+  $('mFail').className = s.mode === 'riserva' ? 'on' : 'led';
+  $('mSticky').className = s.sticky ? 'on' : 'led';
+  $('modeHelp').textContent = s.mode === 'bilancia'
+    ? 'Bilancia: le connessioni nuove si dividono tra le linee secondo il peso. Più download, pagine e app insieme usano tutte e due le linee. Un singolo file resta su una linea sola.'
+    : 'Riserva: tutto passa dalla linea principale; se cade, le connessioni nuove partono subito sull\'altra.';
+  if (s.sticky) $('modeHelp').textContent += ' Stesso sito, stessa linea: per 10 minuti un sito resta sulla stessa linea, così login e banche non vedono cambiare indirizzo.';
+  $('sys').className = s.sysproxy ? 'on' : 'led';
+  $('sysTxt').textContent = s.sysproxy ? 'ACCESO' : 'SPENTO';
+  $('sysErr').textContent = s.sysErr || '';
+  $('socks').textContent = s.socks; $('http').textContent = s.http;
+  $('ver').textContent = 'LeDueVie ' + s.version + ' · progetto libero MBStudio91';
+  if (!busy && !document.activeElement?.matches('input[type=range]')) renderLinks(s);
+}
+
+async function refresh() {
+  try { render(await api('/api/status')); }
+  catch (e) { $('ledAll').className = 'mbs-led on red'; $('txtAll').textContent = 'SPENTO'; }
+}
+async function set(body) { busy = true; try { render(await api('/api/set', body)); } finally { busy = false; renderLinks(S); } }
+
+$('mBal').onclick = () => set({mode: 'bilancia'});
+$('mFail').onclick = () => set({mode: 'riserva'});
+$('mSticky').onclick = () => set({sticky: !S.sticky});
+$('sys').onclick = async () => { $('sysTxt').textContent = 'ATTENDI…'; render(await api('/api/sysproxy', {on: !S.sysproxy})); };
+$('quit').onclick = async () => {
+  $('quit').className = 'on'; await api('/api/quit', {}).catch(() => {});
+  document.querySelector('.panel').innerHTML = '<div class="empty" style="margin-top:30vh">LEDUEVIE È SPENTO. PUOI CHIUDERE QUESTA PAGINA.</div>';
+  clearInterval(timer);
+};
+$('links').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const name = b.closest('.link').dataset.n, l = S.links.find(x => x.name === name);
+  if (b.dataset.act === 'en') set({link: {name, enabled: !l.enabled}});
+  if (b.dataset.act === 'up') set({link: {name, up: true}});
+});
+$('links').addEventListener('input', e => {
+  if (e.target.dataset.act === 'w') e.target.nextElementSibling.textContent = e.target.value;
+});
+$('links').addEventListener('change', e => {
+  if (e.target.dataset.act !== 'w') return;
+  const name = e.target.closest('.link').dataset.n;
+  e.target.blur(); set({link: {name, weight: +e.target.value}});
+});
+refresh();
+const timer = setInterval(refresh, 1000);
+</script>
+</body>
+</html>

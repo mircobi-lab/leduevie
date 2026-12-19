@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=LeDueVie
+Comment=Wi-Fi e 4G insieme (MBStudio91)
+Exec=/usr/local/bin/leduevie
+Terminal=false
+Categories=Network;

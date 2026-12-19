@@ -1,0 +1,8 @@
+#!/bin/sh
+# Avvia LeDueVie in background e apre il pannello. Se è già acceso, il
+# programma apre solo il pannello: per questo l'app si può riaprire quando vuoi.
+DIR="$(cd "$(dirname "$0")" && pwd)"
+LOGDIR="$HOME/Library/Logs/MBStudio91"
+mkdir -p "$LOGDIR"
+nohup "$DIR/leduevie" >>"$LOGDIR/LeDueVie.log" 2>&1 &
+exit 0
